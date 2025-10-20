@@ -1,0 +1,15 @@
+# Web 服务配置
+server:
+  port: 8080  # 本地访问端口
+
+# HDFS 客户端默认配置
+hdfs:
+  uri: hdfs://localhost:9000  # 默认 HDFS URI，可在页面/接口中覆盖
+  user: hadoop                # 默认访问用户（非 Kerberos 集群可通过此设置生效）
+
+# 上传文件大小限制
+spring:
+  servlet:
+    multipart:
+      max-file-size: 200MB    # 单文件最大上传大小
+      max-request-size: 200MB # 单次请求总大小上限

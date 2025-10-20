@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>HDFS 文件管理器</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif; margin: 20px; }
+    h1 { font-size: 22px; }
+    section { border: 1px solid #ddd; padding: 16px; margin-bottom: 16px; border-radius: 8px; }
+    label { display: inline-block; width: 140px; }
+    input[type="text"], input[type="file"] { width: 360px; }
+    button { padding: 6px 14px; margin-top: 8px; }
+    pre { background: #f7f7f7; padding: 12px; border-radius: 6px; overflow: auto; }
+    .row { margin-bottom: 8px; }
+    .status { color: #333; }
+  </style>
+</head>
+<body>
+  <h1>HDFS 文件管理器</h1>
+
+  <section>
+    <h2>连接设置</h2>
+    <div class="row">
+      <label for="hdfsUri">HDFS URI</label>
+      <input id="hdfsUri" type="text" placeholder="hdfs://localhost:9000" />
+    </div>
+    <div class="row">
+      <button onclick="doConnect()">建立连接</button>
+      <button onclick="doDisconnect()" style="margin-left:8px">关闭连接</button>
+    </div>
+    <div id="connStatus" class="status">状态未知</div>
+    <div class="status">未指定则使用服务端默认配置</div>
+  </section>
+
+  <section>
+    <h2>上传文件到 HDFS</h2>
+    <div class="row">
+      <label for="uploadFile">选择文件</label>
+      <input id="uploadFile" type="file" />
+    </div>
+    <div class="row">
+      <label for="uploadPath">HDFS 目标路径</label>
+      <input id="uploadPath" type="text" placeholder="/tmp/upload/test.txt" />
+    </div>
+    <div class="row">
+      <label for="uploadOverwrite">覆盖已存在</label>
+      <input id="uploadOverwrite" type="checkbox" />
+    </div>
+    <button onclick="doUpload()">上传</button>
+    <pre id="uploadResult"></pre>
+  </section>
+
+  <section>
+    <h2>下载 HDFS 文件</h2>
+    <div class="row">
+      <label for="downloadPath">HDFS 文件路径</label>
+      <input id="downloadPath" type="text" placeholder="/tmp/upload/test.txt" />
+    </div>
+    <button onclick="doDownload()">下载到本机（浏览器）</button>
+    <pre id="downloadResult"></pre>
+  </section>
+
+  <section>
+    <h2>遍历目录</h2>
+    <div class="row">
+      <label for="listPath">HDFS 目录路径</label>
+      <input id="listPath" type="text" placeholder="/tmp/upload" />
+    </div>
+    <button onclick="doList()">列出目录内容</button>
+    <pre id="listResult"></pre>
+  </section>
+
+  <section>
+    <h2>目录统计</h2>
+    <div class="row">
+      <label for="statsPath">HDFS 目录路径</label>
+      <input id="statsPath" type="text" placeholder="/tmp/upload" />
+    </div>
+    <button onclick="doStats()">统计目录</button>
+    <pre id="statsResult"></pre>
+  </section>
+
+  <section>
+    <h2>删除文件或目录</h2>
+    <div class="row">
+      <label for="deletePath">HDFS 路径</label>
+      <input id="deletePath" type="text" placeholder="/tmp/upload/test.txt" />
+    </div>
+    <div class="row">
+      <label for="deleteRecursive">递归删除目录</label>
+      <input id="deleteRecursive" type="checkbox" />
+    </div>
+    <button onclick="doDelete()">删除</button>
+    <pre id="deleteResult"></pre>
+  </section>
+
+  <script>
+    function baseUrl(path) {
+      const uri = document.getElementById('hdfsUri').value.trim();
+      const q = uri ? ('?hdfsUri=' + encodeURIComponent(uri)) : '';
+      return path + q;
+    }
+
+    async function refreshStatus() {
+      try {
+        const resp = await fetch('/api/hdfs/status');
+        const json = await resp.json();
+        const s = document.getElementById('connStatus');
+        if (json.connected) {
+          s.textContent = '已连接: ' + (json.uri || '(默认)') + (json.user ? ('  用户: ' + json.user) : '');
+        } else {
+          s.textContent = '未连接（将使用每次请求临时连接）';
+        }
+      } catch (e) {
+        const s = document.getElementById('connStatus');
+        s.textContent = '查询状态失败: ' + e.message;
+      }
+    }
+
+    async function doConnect() {
+      const uri = document.getElementById('hdfsUri').value.trim();
+      const url = '/api/hdfs/connect' + (uri ? ('?hdfsUri=' + encodeURIComponent(uri)) : '');
+      try {
+        const resp = await fetch(url, { method: 'POST' });
+        const json = await resp.json();
+        alert(json.success ? '连接成功' : ('连接失败: ' + (json.message || '')));
+        refreshStatus();
+      } catch (e) {
+        alert('连接失败: ' + e.message);
+      }
+    }
+
+    async function doDisconnect() {
+      try {
+        const resp = await fetch('/api/hdfs/disconnect', { method: 'POST' });
+        const json = await resp.json();
+        alert(json.message || '已断开');
+        refreshStatus();
+      } catch (e) {
+        alert('断开失败: ' + e.message);
+      }
+    }
+
+    window.addEventListener('load', refreshStatus);
+    async function doUpload() {
+      const fileInput = document.getElementById('uploadFile');
+      const hdfsPath = document.getElementById('uploadPath').value.trim();
+      const overwrite = document.getElementById('uploadOverwrite').checked;
+      const out = document.getElementById('uploadResult');
+      out.textContent = '正在上传...';
+
+      if (!fileInput.files.length || !hdfsPath) {
+        out.textContent = '请选择文件并填写 HDFS 目标路径';
+        return;
+      }
+
+      const form = new FormData();
+      form.append('file', fileInput.files[0]);
+      form.append('hdfsPath', hdfsPath);
+      form.append('overwrite', overwrite);
+
+      const uri = document.getElementById('hdfsUri').value.trim();
+      const url = '/api/hdfs/upload' + (uri ? ('?hdfsUri=' + encodeURIComponent(uri)) : '');
+
+      try {
+        const resp = await fetch(url, { method: 'POST', body: form });
+        const json = await resp.json();
+        out.textContent = JSON.stringify(json, null, 2);
+      } catch (e) {
+        out.textContent = '上传失败: ' + e.message;
+      }
+    }
+
+    async function doDownload() {
+      const hdfsPath = document.getElementById('downloadPath').value.trim();
+      const out = document.getElementById('downloadResult');
+      out.textContent = '正在下载...';
+      if (!hdfsPath) { out.textContent = '请填写 HDFS 文件路径'; return; }
+
+      try {
+        const url = baseUrl('/api/hdfs/download') + (hdfsPath ? (baseUrl('/api/hdfs/download').includes('?') ? '&' : '?') + 'hdfsPath=' + encodeURIComponent(hdfsPath) : '');
+        const resp = await fetch(url, { method: 'GET' });
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        const blob = await resp.blob();
+        const filename = hdfsPath.split('/').pop() || 'download.dat';
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        out.textContent = '下载完成: ' + filename;
+      } catch (e) {
+        out.textContent = '下载失败: ' + e.message;
+      }
+    }
+
+    async function doList() {
+      const path = document.getElementById('listPath').value.trim();
+      const out = document.getElementById('listResult');
+      out.textContent = '正在查询...';
+      if (!path) { out.textContent = '请填写 HDFS 目录路径'; return; }
+      try {
+        const url = baseUrl('/api/hdfs/list') + (baseUrl('/api/hdfs/list').includes('?') ? '&' : '?') + 'hdfsPath=' + encodeURIComponent(path);
+        const resp = await fetch(url);
+        const json = await resp.json();
+        out.textContent = json.success ? (json.content || '') : ('失败: ' + (json.message || ''));
+      } catch (e) {
+        out.textContent = '查询失败: ' + e.message;
+      }
+    }
+
+    async function doStats() {
+      const path = document.getElementById('statsPath').value.trim();
+      const out = document.getElementById('statsResult');
+      out.textContent = '正在统计...';
+      if (!path) { out.textContent = '请填写 HDFS 目录路径'; return; }
+      try {
+        const url = baseUrl('/api/hdfs/stats') + (baseUrl('/api/hdfs/stats').includes('?') ? '&' : '?') + 'hdfsPath=' + encodeURIComponent(path);
+        const resp = await fetch(url);
+        const json = await resp.json();
+        out.textContent = JSON.stringify(json, null, 2);
+      } catch (e) {
+        out.textContent = '统计失败: ' + e.message;
+      }
+    }
+
+    async function doDelete() {
+      const path = document.getElementById('deletePath').value.trim();
+      const recursive = document.getElementById('deleteRecursive').checked;
+      const out = document.getElementById('deleteResult');
+      out.textContent = '正在删除...';
+      if (!path) { out.textContent = '请填写 HDFS 路径'; return; }
+      try {
+        const url = baseUrl('/api/hdfs/delete') + (baseUrl('/api/hdfs/delete').includes('?') ? '&' : '?') + 'hdfsPath=' + encodeURIComponent(path) + '&recursive=' + recursive;
+        const resp = await fetch(url, { method: 'DELETE' });
+        const json = await resp.json();
+        out.textContent = JSON.stringify(json, null, 2);
+      } catch (e) {
+        out.textContent = '删除失败: ' + e.message;
+      }
+    }
+  </script>
+</body>
+</html>
